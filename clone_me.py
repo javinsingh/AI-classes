@@ -19,13 +19,12 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
 def cut_out(frame, size=256):
-    # TODO 1: get the matte (one number from 0 to 1 per pixel) for this frame from the AI.
-    #   a) Shrink the frame to `size` pixels high. Its width must keep the shape AND be a multiple of 32.
-    #   b) Change the colours from BGR (OpenCV's order) to RGB (the model's order), as float32 numbers.
-    #   c) Scale the numbers from 0..255 to -1..1, and reorder to the shape (1, 3, height, width). Call it x.
-    #   d) Run the model on x, take the one picture it returns, and resize it back to the frame's width and height.
-    # Check: sit in front of the camera and press SPACE. After 3-2-1 the terminal says "you fill" more than 0% "of the picture".
-    return np.zeros(frame.shape[:2], np.float32)    # (given) placeholder: says "no person anywhere". Replace it.
+    height, width = frame.shape[:2]
+    small = cv2.resize(frame, (round(width * height / height / 32) * 32, size))
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB).astype(np.float32)
+    x = (rgb / 127.5 - 1).transpose(2, 0, 1)[None]
+    matte = input.run(None, {INPUT: x})[0][0, 0]
+    return cv2.resize(matte, (width, height))   # (given) placeholder: says "no person anywhere". Replace it.
 
 
 # (given) B: clean the matte. Keep only the biggest person, fill holes in them, shrink the edge 2 pixels and soften it.
@@ -41,19 +40,17 @@ def clean(matte):
 
 
 def paste(scene, person, matte):
-    # TODO 2: blend the person onto the scene. Where the matte is 1 take the person's pixel, where it is 0 keep the scene,
-    #   and mix them in between. The matte has one number per pixel, but a pixel has 3 colours, so give it a third axis first.
-    #   Return whole numbers from 0 to 255 (uint8), like any picture.
-    # Check: freeze a copy, then walk to the other side. Your frozen copy stays in the picture.
-    return scene                                    # (given) placeholder: ignores the person. Replace it.
+    alpha = matte[:, :, None]
+    return (person * alpha + scene * (1 - alpha)).astype(np.uint8)
+                          # (given) placeholder: ignores the person. Replace it.
 
 
 def final_photo(copies):
-    # TODO 4: build the photo that is saved, from the frozen copies ONLY (never the live picture).
-    #   Start from the newest copy's frame (the room as it was then). Paste every older copy on it.
-    #   Then paste the newest you once more, so the newest you is in front.
-    # Check: freeze 2 or 3 copies, press s, and open the saved clone_photo file: every copy of you is in it.
-    return copies[-1][0]                            # (given) placeholder: only the newest frame. Replace it.
+    newest_frame, newest_matte = copies[-1]
+    photo = newest_frame
+    for frame, matte in copies[:-1]:
+        photo = paste(photo, frame, matte)
+    return paste(photo, newest_frame, newest_matte)                         # (given) placeholder: only the newest frame. Replace it.
 
 
 # (given) C: start the camera and the settings the loop needs.
@@ -81,8 +78,9 @@ while True:
     view = frame.copy()
     for old_frame, old_matte in copies:
         view = paste(view, old_frame, old_matte)
-    # TODO 3: paste the live you on top, so the live you stays in front of your copies (one line, using paste()).
-    # Check: walk in front of a frozen copy. You pass in front of it, it does not cover you.
+    view = paste(view, frame, matte)
+
+
 
     # (given) G: the countdown, the message and the help line, then show the picture.
     if freeze_at:
