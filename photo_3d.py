@@ -29,29 +29,17 @@ colour = lambda near: cv2.applyColorMap((near * 255).astype(np.uint8), cv2.COLOR
 
 
 def depth(picture, size=252):                       # how near every pixel is: 0 = far, 1 = near
-    # TODO 1: get the AI's raw depth answer for this picture.
-    #   a) Shrink the picture to `size` pixels high. Its width must keep the shape AND be a multiple of 14. Call it small.
-    #   b) Change BGR to RGB as float32, scale 0..255 to 0..1, then take away MEAN and divide by STD (the model learned on
-    #      pictures scaled this way). Reorder to the shape (1, 3, height, width). Call it x.
-    #   c) Run the model on x and take the one depth map it returns (height x width). Call it near.
-    # Check: press SPACE. The right half is no longer black, but it looks wrong (colour stripes, or a mostly white
-    #   patch on some computers): the AI's raw numbers are bigger than 1. TODO 2 fixes that.
-    near = np.zeros((size, size), np.float32)       # (given) placeholder: "everything is equally far". Replace it.
-    # TODO 2: turn near into numbers from 0 (the farthest pixel) to 1 (the nearest pixel), then resize it back to the
-    #   picture's width and height. Add a tiny number (1e-6) where you divide, so a flat picture never divides by 0.
-    # Check: press SPACE. The right half is smooth: near things are bright yellow, far things dark purple.
-    return cv2.resize(near, picture.shape[1::-1])   # (given) placeholder: the raw numbers. Replace it.
+    small = cv2.resize(picture, (round(picture.shape[1] * size / picture.shape[0] / 14) * 14, size))
+    x = ((cv2.cvtColor(small, cv2.COLOR_BGR2RGB).astype(np.float32) / 255 - MEAN) / STD).transpose(2, 0, 1)[None]
+    near = model.run(None, {model.get_inputs()[0].name: x})[0][0]
+    return cv2.resize((near - near.min()) / (near.max() - near.min() + 1e-6), picture.shape[1::-1])
 
 
 def wobble(photo, near, frames=30):                 # near and far pixels slide opposite ways: that looks 3D
     # (given) C: the x and y position of every pixel, as two tables of numbers.
     xs, ys = np.meshgrid(np.arange(near.shape[1], dtype=np.float32), np.arange(near.shape[0], dtype=np.float32))
-    # TODO 3: make the list shifts: one table per frame of the movie, saying how far each pixel moves sideways.
-    #   The whole movie swings left and right once: use np.sin over the frames, from 0 to 2 * pi. Multiply it by WOBBLE
-    #   and by (near - 0.5), so the middle distance (0.5) stays still, near pixels go one way and far pixels the other.
-    #   Make each table float32.
-    # Check: press SPACE. The 3D photo wobbles: near things and far things slide opposite ways, the middle stays still.
-    shifts = [np.zeros_like(xs) for i in range(frames)]   # (given) placeholder: nothing moves. Replace it.
+    
+    shifts = [(WOBBLE * np.sin(2 * np.pi * i / frames) * (near - 0.5)).astype(np.float32) for i in range(frames)]   # (given) placeholder: nothing moves. Replace it.
     return [cv2.remap(photo, xs + shift, ys, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT) for shift in shifts]
 
 
@@ -75,12 +63,8 @@ def keep_measuring():                               # runs in the background on 
         if picture is None or picture is last:
             time.sleep(0.005)
             continue
-        # TODO 4: measure the depth of this new picture, store it in shared["near"], and remember it as last.
-        # Check: the right half shows the live depth map while you move, and the camera stays smooth.
-        last = picture                              # (given) placeholder: remembers the picture but measures nothing. Replace it.
+        last, shared["near"] = picture, depth(picture)
 
-
-# (given) E: start the background AI, then the camera at 640 x 480, 30 pictures a second.
 worker = threading.Thread(target=keep_measuring, daemon=True)
 worker.start()
 video = cv2.VideoCapture(0)
